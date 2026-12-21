@@ -59,22 +59,8 @@ Supply the strongest identifier available. Keep `company` and `position` in ever
 
 Active, archived and known later-stage applications count. Saved-only jobs do not. If a saved entry and an application share a company and title, supply the posting ID to tell them apart. Without it the tool returns `false` for that ambiguous pair. A new opening with the same title as an old application may still look identical without an ID. Applications outside Simplify are invisible.
 
-## Build a personal SWE search skill
-
-Open this checkout in Codex with the Simplify server configured. Start the [interview skill](.agents/skills/setup-swe-search/SKILL.md) with a prompt like this one.
-
-> $setup-swe-search Interview me about my next software engineering role and create my search skill.
-
-The interview separates requirements from preferences, including seniority, work location, employer constraints and what makes a role interesting. It creates a standalone skill in `$CODEX_HOME/skills/source-swe-jobs/SKILL.md` (by default `~/.codex/skills/source-swe-jobs/SKILL.md`). The generator refuses to overwrite an existing skill. Your answers stay out of this repository.
-
-In a new Codex session with web access and Simplify connected, try the generated skill.
-
-> $source-swe-jobs Find five open roles that fit my preferences and that I haven't applied to.
-
-The skill verifies listings on company or hiring platform pages, checks the final candidates with `has_applied`, and links to roles with a confirmed negative result. It withholds unchecked roles and leaves applications and tracker records untouched.
-
 ## How it works
 
 `server.py` registers the stdio tool. [Session handling](simplify/session.py) manages cookies. The [tracker client](simplify/tracker.py) reads Simplify's `GET /v2/candidate/me/tracker/` in pages of up to 500 records on each call. It includes active and archived records and checks pagination for completeness. [Application matching](simplify/applications.py) runs locally. The tool never returns your history.
 
-Run the offline tests with `uv run --locked python -m unittest`. They use synthetic tracker responses and a temporary skill directory. No Simplify session is needed.
+Run the offline tests with `uv run --locked python -m unittest`. They use synthetic tracker responses. No Simplify session is needed.
