@@ -1,3 +1,5 @@
+from uuid import UUID
+
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
@@ -13,10 +15,14 @@ class TrackerStatus(BaseModel):
 
 class TrackerCompany(BaseModel):
     name: str | None
+    url: str | None = None
+    verified: bool = False
+    ats_alias: str | None = None
 
 
 class TrackerRecord(BaseModel):
     id: str
+    job_posting_id: UUID | None = None
     company: TrackerCompany | None
     job_posting_title: str | None
     status_events: list[TrackerStatus] | None

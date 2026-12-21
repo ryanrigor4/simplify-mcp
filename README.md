@@ -49,11 +49,15 @@ Call `has_applied` with both the employer and the full posted title.
 {"company": "Example Labs", "position": "Software Engineer, Platform"}
 ```
 
-A match returns `{"applied": true}`. Otherwise the tool returns `{"applied": false}`. Tracker errors and incomplete reads fail the call, so an unavailable tracker cannot be mistaken for a negative result.
+A confirmed match returns `{"applied": true}`. A `false` result means Simplify cannot confirm an application. Tracker errors and incomplete reads fail the call.
 
-- Both fields must match the same tracker entry. Matching ignores case and treats whitespace, commas, dashes and parentheses as separators. It preserves distinctions such as C++ versus C# and Engineer versus Senior Engineer.
-- Active, archived and later-stage applications count, including rejected or withdrawn applications. Saved-only jobs do not count.
-- A negative result means no matching pair was found in Simplify. Abbreviations, renamed roles and applications outside Simplify can be missed. Separate openings at the same company with the same title count as a single pair, even across locations.
+Supply the strongest identifier available. Keep `company` and `position` in every call.
+
+1. **If you have the exact posting**, pass the UUID from the matching `simplify.jobs/p/<UUID>/...` page as `posting_id`. Only that ID can match, even if another role has the same title. An ATS requisition ID or tracker row ID is a different identifier.
+2. **If you only have the employer website**, pass the employer's own hostname as `company_domain` (such as `example.com`). It must match a verified Simplify company website after removing `www.`. The company must also match the employer name, its verified ATS alias or the complete brand in the host (such as `Example` for `example.com`). Avoid shared hiring platforms.
+3. **If neither is available**, use the employer name or verified ATS alias. All lookups without a posting ID require the full title. Matching ignores case and treats whitespace, commas, dashes and parentheses as separators. It preserves C++ versus C# and Engineer versus Senior Engineer.
+
+Active, archived and known later-stage applications count. Saved-only jobs do not. If a saved entry and an application share a company and title, supply the posting ID to tell them apart. Without it the tool returns `false` for that ambiguous pair. A new opening with the same title as an old application may still look identical without an ID. Applications outside Simplify are invisible.
 
 ## Build a personal SWE search skill
 
@@ -71,6 +75,6 @@ The skill verifies listings on company or hiring platform pages, checks the fina
 
 ## How it works
 
-`server.py` registers the stdio tool. [Session handling](simplify/session.py) manages cookies. The [tracker client](simplify/tracker.py) reads Simplify's `GET /v2/candidate/me/tracker/` in pages of up to 500 records on each call. It includes active and archived records and checks pagination for completeness. [Application matching](simplify/applications.py) uses the original job title and counts records with a status above saved. The history stays local to the server.
+`server.py` registers the stdio tool. [Session handling](simplify/session.py) manages cookies. The [tracker client](simplify/tracker.py) reads Simplify's `GET /v2/candidate/me/tracker/` in pages of up to 500 records on each call. It includes active and archived records and checks pagination for completeness. [Application matching](simplify/applications.py) runs locally. The tool never returns your history.
 
 Run the offline tests with `uv run --locked python -m unittest`. They use synthetic tracker responses and a temporary skill directory. No Simplify session is needed.
