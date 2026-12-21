@@ -1,6 +1,6 @@
 # Simplify MCP
 
-A local, read-only MCP server for your Simplify application history. It runs over stdio using the [official Python MCP SDK](https://github.com/modelcontextprotocol/python-sdk).
+Check whether you already applied to a role without filling your agent's context with your application history. This local, read-only MCP server returns one boolean per company and position. It runs over stdio using the [official Python MCP SDK](https://github.com/modelcontextprotocol/python-sdk).
 
 ## Setup
 
@@ -39,17 +39,38 @@ Configure your MCP client to launch the server over stdio. For clients with an `
 }
 ```
 
-The `list_applications` tool returns the tracker ID, company, original role title, location, job URL, current status, applied date, status date, and whether each entry is archived. It includes both active and archived applications and skips saved-only jobs. `total` counts matching applications before paging, and `next_offset` tells the client where to start the next page.
+## Check a job
 
-- `{}` returns the first 50 applications, ordered by when they were added to the tracker, newest first.
-- `{"query": "Datadog"}` searches company names and titles, ignoring case.
-- `{"status": "APPLIED", "archived": true}` returns archived applications with that status.
-- `{"limit": null}` returns the complete history in one response.
+Restart your MCP client after upgrading so it discovers `has_applied`. This replaces `list_applications`. The launch command is unchanged.
 
-## Tracker endpoint
+Call `has_applied` with both the employer and the full posted title.
 
-Each call reads Simplify's first-party `GET /v2/candidate/me/tracker/` JSON endpoint. Omitting the `archived` parameter includes both active and archived records. The server requests up to 500 tracker records per page and derives each current status using the same status code ordering as the tracker board.
+```json
+{"company": "Example Labs", "position": "Software Engineer, Platform"}
+```
 
-The CSV export includes both sets of records and their statuses, but Simplify rewrites some job titles in that export. The JSON list preserves the original titles and record IDs. The chart endpoint returns aggregates, and the applied-posting endpoint returns only a subset of posting IDs.
+A match returns `{"applied": true}`. Otherwise the tool returns `{"applied": false}`. Tracker errors and incomplete reads fail the call, so an unavailable tracker cannot be mistaken for a negative result.
 
-The server reads the current tracker state on each call. This endpoint is used by the Simplify website, so changes to its session or response format may require an update.
+- Both fields must match the same tracker entry. Matching ignores case and treats whitespace, commas, dashes and parentheses as separators. It preserves distinctions such as C++ versus C# and Engineer versus Senior Engineer.
+- Active, archived and later-stage applications count, including rejected or withdrawn applications. Saved-only jobs do not count.
+- A negative result means no matching pair was found in Simplify. Abbreviations, renamed roles and applications outside Simplify can be missed. Separate openings at the same company with the same title count as a single pair, even across locations.
+
+## Build a personal SWE search skill
+
+Open this checkout in Codex with the Simplify server configured. Start the [interview skill](.agents/skills/setup-swe-search/SKILL.md) with a prompt like this one.
+
+> $setup-swe-search Interview me about my next software engineering role and create my search skill.
+
+The interview separates requirements from preferences, including seniority, work location, employer constraints and what makes a role interesting. It creates a standalone skill in `$CODEX_HOME/skills/source-swe-jobs/SKILL.md` (by default `~/.codex/skills/source-swe-jobs/SKILL.md`). The generator refuses to overwrite an existing skill. Your answers stay out of this repository.
+
+In a new Codex session with web access and Simplify connected, try the generated skill.
+
+> $source-swe-jobs Find five open roles that fit my preferences and that I haven't applied to.
+
+The skill verifies listings on company or hiring platform pages, checks the final candidates with `has_applied`, and links to roles with a confirmed negative result. It withholds unchecked roles and leaves applications and tracker records untouched.
+
+## How it works
+
+`server.py` registers the stdio tool. [Session handling](simplify/session.py) manages cookies. The [tracker client](simplify/tracker.py) reads Simplify's `GET /v2/candidate/me/tracker/` in pages of up to 500 records on each call. It includes active and archived records and checks pagination for completeness. [Application matching](simplify/applications.py) uses the original job title and counts records with a status above saved. The history stays local to the server.
+
+Run the offline tests with `uv run --locked python -m unittest`. They use synthetic tracker responses and a temporary skill directory. No Simplify session is needed.
