@@ -1,9 +1,11 @@
 import json
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, TextContent
 
 from server import mcp
 from simplify import tracker
@@ -12,10 +14,11 @@ POSTING = "11111111-0000-4000-8000-000000000001"
 OTHER = "11111111-0000-4000-8000-000000000002"
 
 
-def record(record_id, company, title, *statuses, archived=False):
+def record(company, title, *statuses, archived=False):
     return {
-        "id": record_id,
-        "company": {"name": company} if company else None,
+        "id": str(uuid4()),
+        "job_posting_id": None,
+        "company": {"name": company, "url": None, "verified": False, "ats_alias": None},
         "job_posting_title": title,
         "status_events": [{"status": code} for code in statuses],
         "date_archived": "2026-01-01T00:00:00Z" if archived else None,
@@ -42,13 +45,19 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
         result = await mcp.call_tool(
             "has_applied", {"company": company, "position": position, **identity}
         )
+        assert isinstance(result, CallToolResult)
         self.assertEqual(result.structured_content, {"applied": expected})
-        self.assertEqual(len(result.content), 1)
-        self.assertEqual(json.loads(result.content[0].text), {"applied": expected})
+        (content,) = result.content
+        assert isinstance(content, TextContent)
+        self.assertEqual(json.loads(content.text), {"applied": expected})
 
     async def test_only_a_read_only_pair_lookup_is_exposed(self):
         (tool,) = await mcp.list_tools()
         self.assertEqual(tool.name, "has_applied")
+        assert tool.description is not None
+        assert tool.annotations is not None
+        assert tool.output_schema is not None
+        self.assertIn("SIMPLIFY_AUTH_REQUIRED", tool.description)
         self.assertTrue(tool.annotations.read_only_hint)
         self.assertEqual(set(tool.input_schema["required"]), {"company", "position"})
         self.assertEqual(
@@ -75,8 +84,8 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
     async def test_match_requires_both_fields_on_the_same_record(self):
         self.get.return_value = page(
             [
-                record("1", "Acme", "Software Engineer, Platform (II)", 1, 2),
-                record("2", "Acme Labs", "C++ Engineer", 2),
+                record("Acme", "Software Engineer, Platform (II)", 1, 2),
+                record("Acme Labs", "C++ Engineer", 2),
             ]
         )
         await self.check("  ACME ", "software Engineer —  platform II", True)
@@ -85,20 +94,47 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
         await self.check("Acme Labs", "C# Engineer", False)
         await self.check("Acme Labs", "C Engineer", False)
 
-    async def test_saved_or_incomplete_records_do_not_match(self):
-        self.get.return_value = page(
-            [
-                record("1", "Acme", "Engineer", 1),
-                record("2", "Acme", "Engineer"),
-                record("3", None, "Engineer", 2),
-                record("4", "Acme", None, 2),
-                {**record("5", "Acme", "Engineer"), "status_events": None},
-            ]
-        )
-        await self.check("Acme", "Engineer", False)
+    async def test_saved_or_empty_history_does_not_match(self):
+        for statuses in [(1,), ()]:
+            with self.subTest(statuses=statuses):
+                self.get.return_value = page([record("Acme", "Engineer", *statuses)])
+                await self.check("Acme", "Engineer", False)
+
+    async def test_invalid_tracker_types_fail_instead_of_guessing(self):
+        row = record("Acme", "Engineer", 2)
+        company = row["company"]
+        for invalid in [
+            {"id": "not-a-uuid"},
+            {"company": None},
+            {"company": {**company, "name": None}},
+            {"company": {**company, "verified": "yes", "ats_alias": "Brand"}},
+            {"job_posting_title": None},
+            {"status_events": None},
+            {"status_events": [{"status": "2"}]},
+        ]:
+            self.get.return_value = page([{**row, **invalid}])
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                ToolError, "unexpected"
+            ):
+                await mcp.call_tool(
+                    "has_applied", {"company": "Acme", "position": "Engineer"}
+                )
+
+    async def test_explicit_nulls_are_distinct_from_missing_fields(self):
+        self.get.return_value = page([record("Acme", "Engineer", 2)])
+        await self.check("Acme", "Engineer", True)
+        for key in ("job_posting_id", "url", "ats_alias", "verified"):
+            row = record("Acme", "Engineer", 2)
+            fields = row if key == "job_posting_id" else row["company"]
+            del fields[key]
+            self.get.return_value = page([row])
+            with self.subTest(key=key), self.assertRaisesRegex(ToolError, "unexpected"):
+                await mcp.call_tool(
+                    "has_applied", {"company": "Acme", "position": "Engineer"}
+                )
 
     async def test_posting_id_is_authoritative(self):
-        application = record("tracker-row", "Acme", "Engineer", 2)
+        application = record("Acme", "Engineer", 2)
         application["job_posting_id"] = POSTING
         self.get.return_value = page([application])
         await self.check("Brand", "Renamed role", True, posting_id=POSTING)
@@ -109,7 +145,7 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_verified_domain_and_alias_require_the_full_title(self):
         title = "Product Engineer"
-        row = record("1", "Example Labs", title, 2)
+        row = record("Example Labs", title, 2)
         row["company"].update(
             verified=True, url="https://www.brand.example/about", ats_alias="BrandHQ"
         )
@@ -128,7 +164,7 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
         await self.check("Brand", title, False, company_domain="brand.example")
 
     async def test_shared_site_and_unknown_status_cannot_confirm_an_application(self):
-        rows = [record("1", "A", "Engineer", 2), record("2", "B", "Manager", 99)]
+        rows = [record("A", "Engineer", 2), record("B", "Manager", 99)]
         for row in rows:
             row["company"].update(verified=True, url="https://shared.example")
         self.get.return_value = page(rows)
@@ -137,9 +173,9 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
         await self.check("B", "Manager", False)
 
     async def test_saved_and_applied_same_title_require_an_id(self):
-        saved = record("1", "Acme", "Engineer", 1)
+        saved = record("Acme", "Engineer", 1)
         saved["job_posting_id"] = OTHER
-        applied = record("2", "Acme", "Engineer", 2)
+        applied = record("Acme", "Engineer", 2)
         applied["job_posting_id"] = POSTING
         self.get.return_value = page([saved, applied])
         await self.check("Acme", "Engineer", False)
@@ -148,8 +184,8 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_archived_later_stage_on_another_page(self):
         self.get.side_effect = [
-            page([record("1", "Acme", "Manager", 1)], 0, 2, 2),
-            page([record("2", "Acme", "Engineer", 23, archived=True)], 1, 2, 2),
+            page([record("Acme", "Manager", 1)], 0, 2, 2),
+            page([record("Acme", "Engineer", 23, archived=True)], 1, 2, 2),
         ]
         await self.check("Acme", "Engineer", True)
         params = [call.args[1] for call in self.get.await_args_list]
@@ -158,10 +194,12 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_tracker_errors_never_become_negative_results(self):
         query = {"company": "Acme", "position": "SWE"}
-        items = [record("1", "Acme", "Engineer", 2)]
+        items = [record("Acme", "Engineer", 2)]
         first = page(items, 0, 2, 2)
         for responses, message in [
-            ([httpx.Response(401)], "Sign in"),
+            ([httpx.Response(401)], "SIMPLIFY_AUTH_REQUIRED"),
+            ([first, httpx.Response(401)], "SIMPLIFY_AUTH_REQUIRED"),
+            ([httpx.Response(403)], "denied tracker access"),
             ([httpx.Response(429)], "rate-limited"),
             ([httpx.Response(200, json={})], "unexpected"),
             ([page([], number=1)], "wrong tracker page"),

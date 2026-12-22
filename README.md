@@ -19,7 +19,9 @@ uv sync --locked
 
 Simplify issues a short-lived `authorization` cookie when the tracker accepts the saved `refresh` and `csrf` pair. The server caches the access cookie in memory and reuses it across tool calls. It uses the saved pair on the first request and once more if Simplify returns HTTP 401 for the cached access cookie.
 
-If Simplify rejects the saved pair, sign back in, repeat the cookie setup above, and restart the MCP server. Simplify can revoke the saved session before the cookies' advertised expiration.
+If the saved pair is missing or Simplify rejects it with HTTP 401, `has_applied` returns an MCP tool error containing `SIMPLIFY_AUTH_REQUIRED`. Application status is unknown. Agents should stop further checks, tell the user how to refresh, and retry unverified jobs only after the session is restored.
+
+To refresh, sign in to Simplify, update both `SIMPLIFY_REFRESH` and `SIMPLIFY_CSRF` in the running server's local `.env` using the setup steps above, then restart the Simplify MCP server. Keep cookie values out of chat.
 
 ## Connect an agent
 

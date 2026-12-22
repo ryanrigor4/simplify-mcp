@@ -19,7 +19,7 @@ class ApplicationCheck(BaseModel):
     applied: bool
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
 async def has_applied(
     company: SearchTerm,
     position: SearchTerm,
@@ -32,6 +32,7 @@ async def has_applied(
     Otherwise use the employer's verified company_domain (example.com, never
     a job board) for alternate brands, or the exact employer name and title.
     False means no confirmed match. Archived applications count.
+    On SIMPLIFY_AUTH_REQUIRED, stop checks and tell the user how to refresh.
     """
     company, position = normalize(company), normalize(position)
     if not company or not position:

@@ -5,7 +5,10 @@ from http.cookies import SimpleCookie
 from unittest.mock import patch
 
 import httpx
+from mcp import Client
+from mcp.types import TextContent
 
+from server import mcp
 from simplify import tracker
 from simplify.session import TrackerSession
 
@@ -68,6 +71,34 @@ class TrackerSessionTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(RuntimeError, "Sign in to Simplify"):
                     await tracker.fetch_tracker_page(client, 0)
         self.assertIsNone(next(cookies, None))
+
+    async def test_agent_receives_refresh_instructions_instead_of_a_result(self) -> None:
+        self.enterContext(patch.object(tracker, "tracker_session", self.session))
+        rejected = httpx.Response(401, text="private response")
+        get = self.enterContext(patch.object(self.session, "_get", return_value=rejected))
+        async with Client(mcp) as client:
+            for refresh in ("saved-refresh", ""):
+                with self.subTest(refresh=refresh):
+                    os.environ["SIMPLIFY_REFRESH"] = refresh
+                    result = await client.call_tool(
+                        "has_applied", {"company": "Acme", "position": "Engineer"}
+                    )
+                    self.assertTrue(result.is_error)
+                    self.assertIsNone(result.structured_content)
+                    (content,) = result.content
+                    assert isinstance(content, TextContent)
+                    message = content.text
+                    self.assertIn("SIMPLIFY_AUTH_REQUIRED", message)
+                    self.assertIn("unknown", message)
+                    self.assertIn("tell the user", message)
+                    self.assertIn("SIMPLIFY_REFRESH", message)
+                    self.assertIn("SIMPLIFY_CSRF", message)
+                    self.assertIn(".env", message)
+                    self.assertIn("restart", message)
+                    self.assertNotIn("saved-refresh", message)
+                    self.assertNotIn("csrf%2Etoken", message)
+                    self.assertNotIn("private response", message)
+        get.assert_awaited_once()
 
     async def test_concurrent_401s_share_one_renewal(self) -> None:
         both_rejected = asyncio.Barrier(2)

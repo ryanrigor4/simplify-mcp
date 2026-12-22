@@ -17,7 +17,7 @@ def normalize(value: str) -> str:
 
 
 def applied(record: TrackerRecord) -> bool:
-    return any(e.status in APPLICATION_STAGES for e in record.status_events or [])
+    return any(e.status in APPLICATION_STAGES for e in record.status_events)
 
 
 def verified_host(company: TrackerCompany) -> str | None:
@@ -28,7 +28,7 @@ def verified_host(company: TrackerCompany) -> str | None:
 
 
 def named(employer: TrackerCompany, company: str) -> bool:
-    return normalize(employer.name or "") == company or (
+    return normalize(employer.name) == company or (
         employer.verified and normalize(employer.ats_alias or "") == company
     )
 
@@ -51,14 +51,14 @@ def has_match(
     employers = set()
     for r in records:
         employer = r.company
-        if not employer or not employer.name:
+        if not employer.name:
             continue
         if host and verified_host(employer) != host:
             continue
         if not (named(employer, company) or brand_matches):
             continue
         employers.add(normalize(employer.name))
-        if normalize(r.job_posting_title or "") == position:
+        if normalize(r.job_posting_title) == position:
             matches.append(applied(r))
 
     # A saved-only opening alongside an application makes the pair ambiguous.
