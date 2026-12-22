@@ -5,6 +5,13 @@ from urllib.parse import unquote
 import httpx
 
 TRACKER_URL = "https://api.simplify.jobs/v2/candidate/me/tracker/"
+AUTH_REQUIRED = (
+    "SIMPLIFY_AUTH_REQUIRED. The Simplify session is missing or invalid. "
+    "Application status is unknown. Stop Simplify checks and tell the user "
+    "to refresh their session. Sign in to Simplify, update SIMPLIFY_REFRESH "
+    "and SIMPLIFY_CSRF together in the server's local .env, then restart "
+    "the Simplify MCP server. Never ask for cookies in chat."
+)
 
 
 class TrackerError(RuntimeError):
@@ -54,12 +61,10 @@ class TrackerSession:
                     return response
 
             self._access = None
-            refresh = os.getenv("SIMPLIFY_REFRESH")
-            csrf = os.getenv("SIMPLIFY_CSRF")
+            refresh = os.getenv("SIMPLIFY_REFRESH", "").strip()
+            csrf = os.getenv("SIMPLIFY_CSRF", "").strip()
             if not refresh or not csrf:
-                raise TrackerError(
-                    "Set SIMPLIFY_REFRESH and SIMPLIFY_CSRF using the README."
-                )
+                raise TrackerError(AUTH_REQUIRED)
 
             # Simplify issues a fresh access cookie on an authenticated tracker
             # read that uses the refresh cookie.

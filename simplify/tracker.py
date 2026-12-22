@@ -3,7 +3,7 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
-from .session import TrackerError, TrackerSession
+from .session import AUTH_REQUIRED, TrackerError, TrackerSession
 
 TRACKER_PAGE_SIZE = 500
 tracker_session = TrackerSession()
@@ -14,18 +14,19 @@ class TrackerStatus(BaseModel):
 
 
 class TrackerCompany(BaseModel):
-    name: str | None
-    url: str | None = None
-    verified: bool = False
-    ats_alias: str | None = None
+    name: str
+    url: str | None
+    verified: bool
+    ats_alias: str | None
 
 
 class TrackerRecord(BaseModel):
-    id: str
-    job_posting_id: UUID | None = None
-    company: TrackerCompany | None
-    job_posting_title: str | None
-    status_events: list[TrackerStatus] | None
+    id: UUID
+    job_posting_id: UUID | None
+    tracked_obj: str | None
+    company: TrackerCompany
+    job_posting_title: str
+    status_events: list[TrackerStatus]
 
 
 class TrackerPage(BaseModel):
@@ -50,16 +51,19 @@ async def fetch_tracker_page(client: httpx.AsyncClient, page: int) -> TrackerPag
         raise TrackerError("Could not reach the Simplify tracker.") from None
 
     if response.status_code == 401:
+        raise TrackerError(AUTH_REQUIRED)
+    if response.status_code == 403:
         raise TrackerError(
-            "Simplify rejected the saved session. Sign in to Simplify, replace both "
-            "cookies in .env, and restart the MCP server. See the README."
+            "Simplify denied tracker access (HTTP 403). Application status is unknown. "
+            "Stop Simplify checks and ask the user to verify tracker access in their "
+            "browser and refresh the saved session if needed."
         )
     if response.status_code == 429:
         raise TrackerError("Simplify rate-limited the request. Try again later.")
     if response.status_code != 200:
         raise TrackerError(f"Simplify returned HTTP {response.status_code}.")
     try:
-        result = TrackerPage.model_validate_json(response.content)
+        result = TrackerPage.model_validate_json(response.content, strict=True)
     except ValidationError:
         raise TrackerError("Simplify returned an unexpected tracker response.") from None
     if result.page != page:
