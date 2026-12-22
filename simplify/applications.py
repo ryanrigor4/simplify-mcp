@@ -3,6 +3,7 @@ import unicodedata
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from .postings import normalize_key
 from .tracker import TrackerCompany, TrackerRecord
 
 # Applied, screening, interviewing, offer, withdrawn, ghosted, rejected, accepted.
@@ -39,12 +40,22 @@ def has_match(
     position: str,
     posting_id: UUID | None,
     company_domain: str | None,
+    tracked_obj: str | None = None,
 ) -> bool:
     # Never use a same-title application to answer for a different posting.
     if posting_id is not None:
         return any(r.job_posting_id == posting_id and applied(r) for r in records)
 
     host = (company_domain or "").lower().removeprefix("www.")
+    if tracked_obj is not None:
+        return any(
+            r.tracked_obj is not None
+            and normalize_key(r.tracked_obj) == tracked_obj
+            and (not host or verified_host(r.company) == host)
+            and applied(r)
+            for r in records
+        )
+
     # Accept a brand only with its exact verified host, never a substring.
     brand_matches = bool(host) and company == host.rpartition(".")[0]
     matches = []

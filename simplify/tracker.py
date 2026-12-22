@@ -23,6 +23,7 @@ class TrackerCompany(BaseModel):
 class TrackerRecord(BaseModel):
     id: UUID
     job_posting_id: UUID | None
+    tracked_obj: str | None
     company: TrackerCompany
     job_posting_title: str
     status_events: list[TrackerStatus]

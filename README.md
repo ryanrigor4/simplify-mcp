@@ -55,9 +55,18 @@ A confirmed match returns `{"applied": true}`. A `false` result means Simplify c
 
 Supply the strongest identifier available. Keep `company` and `position` in every call.
 
-1. **If you have the exact posting**, pass the UUID from the matching `simplify.jobs/p/<UUID>/...` page as `posting_id`. Only that ID can match, even if another role has the same title. An ATS requisition ID or tracker row ID is a different identifier.
-2. **If you only have the employer website**, pass the employer's own hostname as `company_domain` (such as `example.com`). It must match a verified Simplify company website after removing `www.`. The company must also match the employer name, its verified ATS alias or the complete brand in the host (such as `Example` for `example.com`). Avoid shared hiring platforms.
-3. **If neither is available**, use the employer name or verified ATS alias. All lookups without a posting ID require the full title. Matching ignores case and treats whitespace, commas, dashes and parentheses as separators. It preserves C++ versus C# and Engineer versus Senior Engineer.
+1. **Simplify link** — Pass the UUID from the matching `simplify.jobs/p/<UUID>/...` page as `posting_id`. Employer requisition IDs and tracker row IDs are separate identifiers.
+2. **Employer posting** — Pass a direct Greenhouse, Ashby or Lever link as `posting_url`. The server extracts the hiring platform, employer board and job ID locally. It never visits the URL. Unsupported links produce a tool error.
+3. **Employer website** — Pass the employer's own hostname as `company_domain` (such as `example.com`). It must match a verified Simplify company website after removing `www.`. The company must also match the employer name, its verified ATS alias or the complete brand in the host (such as `Example` for `example.com`). Avoid shared hiring platforms.
+4. **Company and position** — Use the employer name or verified ATS alias and full title. Matching ignores case and treats whitespace, commas, dashes and parentheses as separators. It preserves C++ versus C# and Engineer versus Senior Engineer.
+
+For example, this call can match a renamed posting.
+
+```json
+{"company": "Example Labs", "position": "Software Engineer, Platform", "posting_url": "https://job-boards.greenhouse.io/examplelabs/jobs/12345"}
+```
+
+Use at most one of `posting_id` and `posting_url`. Both identify a specific opening, even after its title changes. If the corresponding identifier is absent from the tracker, the check returns `false` without falling back to the title. Providing `company_domain` with `posting_url` also requires a matching verified domain.
 
 Active, archived and known later-stage applications count. Saved-only jobs do not. If a saved entry and an application share a company and title, supply the posting ID to tell them apart. Without it the tool returns `false` for that ambiguous pair. A new opening with the same title as an old application may still look identical without an ID. Applications outside Simplify are invisible.
 

@@ -12,12 +12,14 @@ from simplify import tracker
 
 POSTING = "11111111-0000-4000-8000-000000000001"
 OTHER = "11111111-0000-4000-8000-000000000002"
+GREENHOUSE_URL = "https://job-boards.greenhouse.io/acme/jobs/12345"
 
 
 def record(company, title, *statuses, archived=False):
     return {
         "id": str(uuid4()),
         "job_posting_id": None,
+        "tracked_obj": None,
         "company": {"name": company, "url": None, "verified": False, "ats_alias": None},
         "job_posting_title": title,
         "status_events": [{"status": code} for code in statuses],
@@ -62,7 +64,7 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(tool.input_schema["required"]), {"company", "position"})
         self.assertEqual(
             set(tool.input_schema["properties"]),
-            {"company", "position", "posting_id", "company_domain"},
+            {"company", "position", "posting_id", "company_domain", "posting_url"},
         )
         self.assertEqual(list(tool.output_schema["properties"]), ["applied"])
 
@@ -123,9 +125,9 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_nulls_are_distinct_from_missing_fields(self):
         self.get.return_value = page([record("Acme", "Engineer", 2)])
         await self.check("Acme", "Engineer", True)
-        for key in ("job_posting_id", "url", "ats_alias", "verified"):
+        for key in ("job_posting_id", "tracked_obj", "url", "ats_alias", "verified"):
             row = record("Acme", "Engineer", 2)
-            fields = row if key == "job_posting_id" else row["company"]
+            fields = row if key in row else row["company"]
             del fields[key]
             self.get.return_value = page([row])
             with self.subTest(key=key), self.assertRaisesRegex(ToolError, "unexpected"):
@@ -142,6 +144,75 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
         application["job_posting_id"] = None
         self.get.return_value = page([application])
         await self.check("Acme", "Engineer", False, posting_id=POSTING)
+
+    async def test_posting_url_survives_title_changes_and_checks_the_whole_id(self):
+        row = record("Acme", "Engineer", 2, archived=True)
+        row["tracked_obj"] = "greenhouse:acme/jobs/12345"
+        row["company"].update(verified=True, url="https://acme.example")
+        self.get.return_value = page([row])
+        await self.check("Acme", "Renamed", True, posting_url=GREENHOUSE_URL + "?src=abc")
+        await self.check(
+            "Acme",
+            "Renamed",
+            True,
+            posting_url="https://boards.greenhouse.io/acme/jobs/12345/",
+            company_domain="acme.example",
+        )
+        await self.check("Acme", "Engineer", False, posting_url=GREENHOUSE_URL + "6")
+        await self.check(
+            "Acme", "Engineer", False, posting_url=GREENHOUSE_URL.replace("acme", "other")
+        )
+        await self.check(
+            "Acme", "Engineer", False,
+            posting_url=GREENHOUSE_URL, company_domain="other.example"
+        )
+
+    async def test_url_never_falls_back_to_title_or_bare_job_number(self):
+        row = record("Acme", "Engineer", 2)
+        for key in (None, "greenhouse:jobs/12345"):
+            with self.subTest(key=key):
+                row["tracked_obj"] = key
+                self.get.return_value = page([row])
+                await self.check("Acme", "Engineer", False, posting_url=GREENHOUSE_URL)
+
+    async def test_url_distinguishes_providers_and_saved_only_postings(self):
+        saved = record("Acme", "Engineer", 1)
+        saved["tracked_obj"] = f"ashbyhq:Acme/{POSTING}"
+        submitted = record("Acme", "Engineer", 2)
+        submitted["tracked_obj"] = f"lever:acme/{POSTING}"
+        self.get.return_value = page([submitted, saved])
+        ashby = f"https://jobs.ashbyhq.com/Acme/{POSTING}/application"
+        lever = f"https://jobs.lever.co/acme/{POSTING}/apply"
+        await self.check("Acme", "Engineer", False, posting_url=ashby)
+        await self.check("Acme", "Renamed", True, posting_url=lever)
+        saved["status_events"].append({"status": 2})
+        self.get.return_value = page([submitted, saved])
+        await self.check("Acme", "Renamed", True, posting_url=ashby)
+
+    async def test_ashby_application_link_in_tracker_matches_posting(self):
+        row = record("Acme", "Engineer", 2)
+        row["tracked_obj"] = f"ashbyhq:Acme Labs/{POSTING}/application"
+        self.get.return_value = page([row])
+        url = f"https://jobs.ashbyhq.com/Acme%20Labs/{POSTING}"
+        await self.check("Acme", "Renamed", True, posting_url=url)
+
+    async def test_invalid_or_conflicting_posting_links_fail_before_fetch(self):
+        query = {"company": "Acme", "position": "Engineer"}
+        for url in (
+            "https://example.com/acme/jobs/12345",
+            "https://boards.greenhouse.io.example.com/acme/jobs/12345",
+            "https://boards.greenhouse.io@other.example/acme/jobs/12345",
+            "https://boards.greenhouse.io/acme/jobs/",
+            "https://jobs.ashbyhq.com/acme/invalid",
+            GREENHOUSE_URL + "/other",
+        ):
+            with self.subTest(url=url), self.assertRaises(ToolError):
+                await mcp.call_tool("has_applied", {**query, "posting_url": url})
+        with self.assertRaises(ToolError):
+            await mcp.call_tool(
+                "has_applied", {**query, "posting_id": POSTING, "posting_url": GREENHOUSE_URL}
+            )
+        self.get.assert_not_awaited()
 
     async def test_verified_domain_and_alias_require_the_full_title(self):
         title = "Product Engineer"
