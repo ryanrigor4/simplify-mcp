@@ -1,6 +1,6 @@
 # Simplify MCP
 
-A local, read-only MCP server for your Simplify application history. It runs over stdio using the [official Python MCP SDK](https://github.com/modelcontextprotocol/python-sdk).
+Check whether you already applied to a role without filling your agent's context with your application history. This local, read-only MCP server returns one boolean per company and position. It runs over stdio using the [official Python MCP SDK](https://github.com/modelcontextprotocol/python-sdk).
 
 ## Setup
 
@@ -39,17 +39,28 @@ Configure your MCP client to launch the server over stdio. For clients with an `
 }
 ```
 
-The `list_applications` tool returns the tracker ID, company, original role title, location, job URL, current status, applied date, status date, and whether each entry is archived. It includes both active and archived applications and skips saved-only jobs. `total` counts matching applications before paging, and `next_offset` tells the client where to start the next page.
+## Check a job
 
-- `{}` returns the first 50 applications, ordered by when they were added to the tracker, newest first.
-- `{"query": "Datadog"}` searches company names and titles, ignoring case.
-- `{"status": "APPLIED", "archived": true}` returns archived applications with that status.
-- `{"limit": null}` returns the complete history in one response.
+Restart your MCP client after upgrading so it discovers `has_applied`. This replaces `list_applications`. The launch command is unchanged.
 
-## Tracker endpoint
+Call `has_applied` with both the employer and the full posted title.
 
-Each call reads Simplify's first-party `GET /v2/candidate/me/tracker/` JSON endpoint. Omitting the `archived` parameter includes both active and archived records. The server requests up to 500 tracker records per page and derives each current status using the same status code ordering as the tracker board.
+```json
+{"company": "Example Labs", "position": "Software Engineer, Platform"}
+```
 
-The CSV export includes both sets of records and their statuses, but Simplify rewrites some job titles in that export. The JSON list preserves the original titles and record IDs. The chart endpoint returns aggregates, and the applied-posting endpoint returns only a subset of posting IDs.
+A confirmed match returns `{"applied": true}`. A `false` result means Simplify cannot confirm an application. Tracker errors and incomplete reads fail the call.
 
-The server reads the current tracker state on each call. This endpoint is used by the Simplify website, so changes to its session or response format may require an update.
+Supply the strongest identifier available. Keep `company` and `position` in every call.
+
+1. **If you have the exact posting**, pass the UUID from the matching `simplify.jobs/p/<UUID>/...` page as `posting_id`. Only that ID can match, even if another role has the same title. An ATS requisition ID or tracker row ID is a different identifier.
+2. **If you only have the employer website**, pass the employer's own hostname as `company_domain` (such as `example.com`). It must match a verified Simplify company website after removing `www.`. The company must also match the employer name, its verified ATS alias or the complete brand in the host (such as `Example` for `example.com`). Avoid shared hiring platforms.
+3. **If neither is available**, use the employer name or verified ATS alias. All lookups without a posting ID require the full title. Matching ignores case and treats whitespace, commas, dashes and parentheses as separators. It preserves C++ versus C# and Engineer versus Senior Engineer.
+
+Active, archived and known later-stage applications count. Saved-only jobs do not. If a saved entry and an application share a company and title, supply the posting ID to tell them apart. Without it the tool returns `false` for that ambiguous pair. A new opening with the same title as an old application may still look identical without an ID. Applications outside Simplify are invisible.
+
+## How it works
+
+`server.py` registers the stdio tool. [Session handling](simplify/session.py) manages cookies. The [tracker client](simplify/tracker.py) reads Simplify's `GET /v2/candidate/me/tracker/` in pages of up to 500 records on each call. It includes active and archived records and checks pagination for completeness. [Application matching](simplify/applications.py) runs locally. The tool never returns your history.
+
+Run the offline tests with `uv run --locked python -m unittest`. They use synthetic tracker responses. No Simplify session is needed.

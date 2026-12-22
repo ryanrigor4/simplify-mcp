@@ -6,12 +6,13 @@ from unittest.mock import patch
 
 import httpx
 
-import server
+from simplify import tracker
+from simplify.session import TrackerSession
 
 
 class TrackerSessionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.session = server.TrackerSession()
+        self.session = TrackerSession()
         self.enterContext(
             patch.dict(
                 os.environ,
@@ -62,10 +63,10 @@ class TrackerSessionTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(401)
 
         self.session._access = ("expired-access", "csrf%2Etoken")
-        with patch.object(server, "tracker_session", self.session):
+        with patch.object(tracker, "tracker_session", self.session):
             async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
                 with self.assertRaisesRegex(RuntimeError, "Sign in to Simplify"):
-                    await server.fetch_tracker_page(client, 0)
+                    await tracker.fetch_tracker_page(client, 0)
         self.assertIsNone(next(cookies, None))
 
     async def test_concurrent_401s_share_one_renewal(self) -> None:
