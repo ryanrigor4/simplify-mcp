@@ -23,6 +23,14 @@ If the saved pair is missing or Simplify rejects it with HTTP 401, `has_applied`
 
 To refresh, sign in to Simplify, update both `SIMPLIFY_REFRESH` and `SIMPLIFY_CSRF` in the running server's local `.env` using the setup steps above, then restart the Simplify MCP server. Keep cookie values out of chat.
 
+For a guided refresh, open this repo and invoke `$simplify-refresh` in [Codex](https://developers.openai.com/codex/skills/) or `/simplify-refresh` in [Claude Code](https://code.claude.com/docs/en/skills). The [shared skill](.agents/skills/simplify-refresh/SKILL.md) can navigate DevTools with computer use or walk you through it manually. Both clients use the same file via a relative symlink.
+
+You can also run the helper from the server directory. It masks the two prompts, verifies the pair with Simplify, and updates only those entries in `.env` on success. Add `--gui` for desktop dialogs if Python has Tk.
+
+```sh
+uv run --locked python .agents/skills/simplify-refresh/scripts/refresh.py
+```
+
 ## Connect an agent
 
 Configure your MCP client to launch the server over stdio. For clients with an `mcpServers` config, use this entry with your absolute repository path. Use the absolute path to `uv` if your client cannot find it on its PATH.
