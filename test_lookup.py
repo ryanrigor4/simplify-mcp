@@ -19,6 +19,7 @@ def record(company, title, *statuses, archived=False):
     return {
         "id": str(uuid4()),
         "job_posting_id": None,
+        "job_posting_url": None,
         "tracked_obj": None,
         "company": {"name": company, "url": None, "verified": False, "ats_alias": None},
         "job_posting_title": title,
@@ -53,9 +54,10 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
         assert isinstance(content, TextContent)
         self.assertEqual(json.loads(content.text), {"applied": expected})
 
-    async def test_only_a_read_only_pair_lookup_is_exposed(self):
-        (tool,) = await mcp.list_tools()
-        self.assertEqual(tool.name, "has_applied")
+    async def test_has_applied_is_read_only(self):
+        tools = {tool.name: tool for tool in await mcp.list_tools()}
+        self.assertEqual(set(tools), {"has_applied", "mark_applied"})
+        tool = tools["has_applied"]
         assert tool.description is not None
         assert tool.annotations is not None
         assert tool.output_schema is not None
@@ -125,7 +127,7 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_nulls_are_distinct_from_missing_fields(self):
         self.get.return_value = page([record("Acme", "Engineer", 2)])
         await self.check("Acme", "Engineer", True)
-        for key in ("job_posting_id", "tracked_obj", "url", "ats_alias", "verified"):
+        for key in ("job_posting_id", "job_posting_url", "tracked_obj", "url", "ats_alias", "verified"):
             row = record("Acme", "Engineer", 2)
             fields = row if key in row else row["company"]
             del fields[key]

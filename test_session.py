@@ -75,7 +75,7 @@ class TrackerSessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_agent_receives_refresh_instructions_instead_of_a_result(self) -> None:
         self.enterContext(patch.object(tracker, "tracker_session", self.session))
         rejected = httpx.Response(401, text="private response")
-        get = self.enterContext(patch.object(self.session, "_get", return_value=rejected))
+        send = self.enterContext(patch.object(httpx.AsyncClient, "send", return_value=rejected))
         async with Client(mcp) as client:
             for refresh in ("saved-refresh", ""):
                 with self.subTest(refresh=refresh):
@@ -98,7 +98,7 @@ class TrackerSessionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("saved-refresh", message)
                     self.assertNotIn("csrf%2Etoken", message)
                     self.assertNotIn("private response", message)
-        get.assert_awaited_once()
+        send.assert_awaited_once()
 
     async def test_concurrent_401s_share_one_renewal(self) -> None:
         both_rejected = asyncio.Barrier(2)

@@ -5,6 +5,7 @@ from urllib.parse import unquote
 import httpx
 
 TRACKER_URL = "https://api.simplify.jobs/v2/candidate/me/tracker/"
+COMPANY_URL = "https://api.simplify.jobs/v2/company/"
 AUTH_REQUIRED = (
     "SIMPLIFY_AUTH_REQUIRED. The Simplify session is missing or invalid. "
     "Application status is unknown. Stop Simplify checks and tell the user "
@@ -23,31 +24,47 @@ class TrackerSession:
         self._access: tuple[str, str] | None = None
         self._refresh_lock = asyncio.Lock()
 
-    @staticmethod
-    async def _get(
+    async def get(
+        self,
         client: httpx.AsyncClient,
         params: dict[str, int | str],
-        cookie_name: str,
-        token: str,
-        csrf: str,
+        *,
+        url: str = TRACKER_URL,
     ) -> httpx.Response:
-        # Build each request explicitly so the client's cookie jar cannot send
-        # the long-lived refresh cookie alongside a cached access cookie.
-        request = httpx.Request(
-            "GET",
-            TRACKER_URL,
-            params=params,
-            cookies={cookie_name: token, "csrf": csrf},
-            headers={"Accept": "application/json", "X-CSRF-Token": unquote(csrf)},
-        )
-        return await client.send(request)
+        return await self._request(client, "GET", url, params=params)
 
-    async def get(
-        self, client: httpx.AsyncClient, params: dict[str, int | str]
+    async def post(
+        self, client: httpx.AsyncClient, payload: dict[str, object]
     ) -> httpx.Response:
+        return await self._request(
+            client, "POST", TRACKER_URL + "dunder/save", payload=payload
+        )
+
+    async def _request(
+        self,
+        client: httpx.AsyncClient,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, int | str] | None = None,
+        payload: dict[str, object] | None = None,
+    ) -> httpx.Response:
+        async def send(cookie_name: str, token: str, csrf: str) -> httpx.Response:
+            # Explicit cookies keep the client's jar from sending refresh and
+            # authorization together, including after a rejected access cookie.
+            request = httpx.Request(
+                method,
+                url,
+                params=params,
+                json=payload,
+                cookies={cookie_name: token, "csrf": csrf},
+                headers={"Accept": "application/json", "X-CSRF-Token": unquote(csrf)},
+            )
+            return await client.send(request)
+
         access = self._access
         if access is not None:
-            response = await self._get(client, params, "authorization", *access)
+            response = await send("authorization", *access)
             if response.status_code != 401:
                 return response
 
@@ -56,7 +73,7 @@ class TrackerSession:
             # this request was in flight or waiting for the lock.
             latest = self._access
             if latest is not None and latest != access:
-                response = await self._get(client, params, "authorization", *latest)
+                response = await send("authorization", *latest)
                 if response.status_code != 401:
                     return response
 
@@ -66,9 +83,8 @@ class TrackerSession:
             if not refresh or not csrf:
                 raise TrackerError(AUTH_REQUIRED)
 
-            # Simplify issues a fresh access cookie on an authenticated tracker
-            # read that uses the refresh cookie.
-            response = await self._get(client, params, "refresh", refresh, csrf)
+            # A request using the refresh cookie can return a new access cookie.
+            response = await send("refresh", refresh, csrf)
             if response.status_code == 200:
                 token = response.cookies.get("authorization")
                 if token:

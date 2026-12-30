@@ -3,7 +3,8 @@ import unicodedata
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from .postings import normalize_key
+from .postings import is_supported_key, normalize_key, posting_key
+from .session import TrackerError
 from .tracker import TrackerCompany, TrackerRecord
 
 # Applied, screening, interviewing, offer, withdrawn, ghosted, rejected, accepted.
@@ -34,6 +35,54 @@ def named(employer: TrackerCompany, company: str) -> bool:
     )
 
 
+def supported_key(url: str | None) -> str | None:
+    try:
+        return posting_key(url) if url else None
+    except ValueError:
+        return None  # The manual form also accepts non-ATS employer links.
+
+
+def tracked_key(record: TrackerRecord) -> str | None:
+    if record.tracked_obj is not None:
+        return normalize_key(record.tracked_obj)
+    return supported_key(record.job_posting_url)
+
+
+def already_recorded(
+    records: list[TrackerRecord], company: str, position: str, posting_url: str | None
+) -> bool:
+    """Reject saved and ambiguous matches to prevent duplicates."""
+    matches = [
+        r
+        for r in records
+        if named(r.company, company) and normalize(r.job_posting_title) == position
+    ]
+    if posting_url:
+        key = supported_key(posting_url)
+        if key:
+            exact = [r for r in records if tracked_key(r) == key]
+            # All same-title entries are identifiable as different postings.
+            if not exact and all(is_supported_key(tracked_key(r)) for r in matches):
+                return False
+        else:
+            # A general careers URL can refer to several unrelated openings.
+            exact = [r for r in matches if r.job_posting_url == posting_url]
+        if matches and not exact:
+            raise TrackerError(
+                "An existing role has the same company and title but no matching "
+                "link. Check the Simplify tracker before adding this application."
+            )
+        matches = exact
+    if not matches:
+        return False
+    if len(matches) == 1 and applied(matches[0]):
+        return True
+    raise TrackerError(
+        "Found a saved or ambiguous tracker entry. Review it in Simplify and "
+        "mark the correct entry Applied there."
+    )
+
+
 def has_match(
     records: list[TrackerRecord],
     company: str,
@@ -49,8 +98,7 @@ def has_match(
     host = (company_domain or "").lower().removeprefix("www.")
     if tracked_obj is not None:
         return any(
-            r.tracked_obj is not None
-            and normalize_key(r.tracked_obj) == tracked_obj
+            tracked_key(r) == tracked_obj
             and (not host or verified_host(r.company) == host)
             and applied(r)
             for r in records

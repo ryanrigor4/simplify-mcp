@@ -22,12 +22,21 @@ def normalize_key(key: str) -> str:
     return key
 
 
+def is_supported_key(key: str | None) -> bool:
+    if not key:
+        return False
+    provider = key.partition(":")[0]
+    if provider not in BOARDS.values():
+        return False
+    path = r"jobs/[0-9]+" if provider == "greenhouse" else UUID_PATH
+    return re.fullmatch(rf"{provider}:{BOARD}/{path}", key) is not None
+
+
 def posting_key(url: str) -> str:
     parts = urlsplit(url)
     provider = BOARDS.get(parts.netloc.lower())
     if parts.scheme == "https" and provider:
         key = normalize_key(f"{provider}:{parts.path.removeprefix('/')}")
-        path = r"jobs/[0-9]+" if provider == "greenhouse" else UUID_PATH
-        if re.fullmatch(rf"{provider}:{BOARD}/{path}", key):
+        if is_supported_key(key):
             return key
     raise ValueError("Unsupported posting URL")
